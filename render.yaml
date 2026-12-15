@@ -24,7 +24,7 @@ services:
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: EMAIL_FROM
-        value: "harsh@papertradex.in"
+        value: "support@papertradex.in"
       - key: MARKET_POLLING_ENABLED
         value: "true"
       - key: STANDBY_PRIMARY_URL
@@ -35,3 +35,4 @@ services:
         value: "22"
       - key: FRONTEND_URL
         value: "https://papertradex.in"
+

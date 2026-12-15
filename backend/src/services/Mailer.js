@@ -1,6 +1,6 @@
 const nodemailer = require('nodemailer');
 const SMTP_CONFIGURED = !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
-const FROM_EMAIL = process.env.EMAIL_FROM || 'harsh@papertradex.in';
+const FROM_EMAIL = process.env.EMAIL_FROM || 'support@papertradex.in';
 const transporter = SMTP_CONFIGURED ? nodemailer.createTransport({
     host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587),
     secure: Number(process.env.SMTP_PORT || 587) === 465,
