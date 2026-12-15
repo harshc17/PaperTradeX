@@ -243,6 +243,50 @@ const authenticateToken = (req, res, next) => {
     });
 }
 
+app.post('/api/change-password', authLimiter, authenticateToken, async (req, res) => {
+    const { currentPassword, newPassword, confirmPassword } = req.body || {};
+    if (typeof currentPassword !== 'string' || !currentPassword || typeof newPassword !== 'string' || typeof confirmPassword !== 'string') {
+        return res.status(400).json({ error: 'Enter your current password and both new password fields.' });
+    }
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) return res.status(400).json({ error: passwordError });
+    if (Buffer.byteLength(currentPassword, 'utf8') > 72 || Buffer.byteLength(newPassword, 'utf8') > 72) {
+        return res.status(400).json({ error: 'Password is too long (maximum 72 bytes).' });
+    }
+    if (newPassword !== confirmPassword) return res.status(400).json({ error: 'The new passwords do not match.' });
+    if (currentPassword === newPassword) return res.status(400).json({ error: 'Choose a new password different from your current password.' });
+
+    try {
+        const account = await User.findById(req.user.id);
+        if (!account) return res.status(404).json({ error: 'Account not found.' });
+        if (!account.password_hash) return res.status(400).json({ error: 'This account uses Google sign-in and has no password to change.' });
+        if (!(await bcrypt.compare(currentPassword, account.password_hash))) {
+            return res.status(400).json({ error: 'Current password is incorrect.' });
+        }
+
+        const password_hash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+        const updated = await User.findOneAndUpdate(
+            { _id: account._id, password_hash: account.password_hash },
+            { $set: { password_hash }, $inc: { tokenVersion: 1 } },
+            { new: true },
+        );
+        if (!updated) return res.status(409).json({ error: 'Password changed in another session. Sign in again and retry.' });
+
+        const token = jwt.sign(
+            { id: updated._id.toString(), role: updated.role, tokenVersion: updated.tokenVersion || 0 },
+            JWT_SECRET,
+            { expiresIn: JWT_EXPIRES_IN },
+        );
+        res.set('Cache-Control', 'no-store').json({
+            success: true,
+            token,
+            user: { id: updated._id, name: updated.name, email: updated.email, role: updated.role, balance: updated.balance },
+        });
+    } catch {
+        res.status(503).json({ error: 'Unable to change your password right now. Please try again.' });
+    }
+});
+
 // Comprehensive local search index with full Yahoo-compatible symbols
 const LOCAL_STOCK_INDEX = [
     // ── Nifty 50 Blue Chips (Current Constituents) ──

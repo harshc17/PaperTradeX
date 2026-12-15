@@ -18,6 +18,7 @@ interface AuthContextType {
     balance: number;
     loading: boolean;
     login: (email: string, password: string) => Promise<void>;
+    changePassword: (currentPassword: string, newPassword: string, confirmPassword: string) => Promise<void>;
     loginWithGoogle: (credential: string, challenge: string) => Promise<void>;
     register: (name: string, email: string, password: string) => Promise<void>;
     verifySignup: (email: string, code: string) => Promise<void>;
@@ -110,6 +111,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setBalance(data.user.balance ?? 0);
     };
 
+    const changePassword = async (currentPassword: string, newPassword: string, confirmPassword: string) => {
+        const activeToken = token || localStorage.getItem('ptx_token') || localStorage.getItem('token');
+        if (!activeToken) throw new Error('Your session has expired. Sign in again.');
+        const res = await fetch(`${API}/api/change-password`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+            body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Unable to change your password.');
+        localStorage.setItem('ptx_token', data.token);
+        localStorage.setItem('ptx_user', JSON.stringify(data.user));
+        localStorage.setItem('token', data.token);
+        setToken(data.token);
+        setUser(data.user);
+        setBalance(data.user.balance ?? 0);
+    };
+
     const register = async (name: string, email: string, password: string) => {
         const res = await fetch(`${API}/api/register`, {
             method: 'POST',
@@ -145,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     return (
-        <AuthContext.Provider value={{ user, token, balance, loading, login, loginWithGoogle, register, verifySignup, logout, refreshBalance }}>
+        <AuthContext.Provider value={{ user, token, balance, loading, login, changePassword, loginWithGoogle, register, verifySignup, logout, refreshBalance }}>
             {children}
         </AuthContext.Provider>
     );

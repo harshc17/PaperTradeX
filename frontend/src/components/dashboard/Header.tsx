@@ -7,11 +7,12 @@ import IndicesBanner from '@/components/dashboard/IndicesBanner';
 import ThemeToggle from '@/components/ThemeToggle';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Search, Bell, LogOut, ChevronDown, X, History, Clock, Info } from 'lucide-react';
-import { useState, useEffect, useRef } from 'react';
+import { Search, Bell, LogOut, ChevronDown, X, History, Clock, Info, KeyRound } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { usePortfolio } from '@/context/PortfolioContext';
 import { API_URL } from '@/lib/config';
+import ChangePasswordDialog from '@/components/ChangePasswordDialog';
 
 // Comprehensive local stock index for instant zero-latency search.
 const QUICK_SYMBOLS = [
@@ -138,6 +139,7 @@ export default function Header() {
     const [searchResults, setSearchResults] = useState<any[]>([]);
     const [showResults, setShowResults] = useState(false);
     const [showUserMenu, setShowUserMenu] = useState(false);
+    const [showChangePassword, setShowChangePassword] = useState(false);
     const [showMarketModal, setShowMarketModal] = useState(false);
     const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
     const [localResults, setLocalResults] = useState<any[]>([]);
@@ -145,6 +147,7 @@ export default function Header() {
     const userMenuRef = useRef<HTMLDivElement>(null);
     const marketModalRef = useRef<HTMLDivElement>(null);
     const searchAbortRef = useRef<AbortController | null>(null);
+    const closeChangePassword = useCallback(() => setShowChangePassword(false), []);
 
     useEffect(() => {
         refreshBalance();
@@ -372,6 +375,11 @@ export default function Header() {
                                         <History className="w-4 h-4 text-primary" />
                                         Transactions
                                     </Link>
+                                    <button onClick={() => { setShowUserMenu(false); setShowChangePassword(true); }}
+                                        className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-semibold text-ink-muted hover:text-ink hover:bg-surface-3 transition-colors border-b border-line">
+                                        <KeyRound className="w-4 h-4 text-primary" />
+                                        Change password
+                                    </button>
                                     <button onClick={handleLogout}
                                         className="w-full flex items-center gap-3 px-4 py-3 text-sm text-down hover:bg-down/10 transition-colors">
                                         <LogOut className="w-4 h-4" />
@@ -553,6 +561,8 @@ export default function Header() {
                     </div>
                 </div>
             )}
+
+            {showChangePassword && <ChangePasswordDialog onClose={closeChangePassword} />}
 
             {/* Main navigation */}
             <div className="border-b border-line">
