@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const OTP_TTL_MS = 60 * 60 * 1000;
+const OTP_TTL_MS = 10 * 60 * 1000;
 
 module.exports = function passwordReset({ User, mailer, secret, hashPassword, now = () => new Date() }) {
     const digest = value => crypto.createHmac('sha256', secret).update(value).digest('hex');
