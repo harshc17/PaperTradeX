@@ -19,6 +19,8 @@ interface AuthContextType {
     loading: boolean;
     login: (email: string, password: string) => Promise<void>;
     changePassword: (currentPassword: string, newPassword: string, confirmPassword: string) => Promise<void>;
+    resetAccount: (confirmation: string, currentPassword: string) => Promise<void>;
+    deleteAccount: (confirmation: string, currentPassword: string) => Promise<void>;
     loginWithGoogle: (credential: string, challenge: string) => Promise<void>;
     register: (name: string, email: string, password: string) => Promise<void>;
     verifySignup: (email: string, code: string) => Promise<void>;
@@ -129,6 +131,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setBalance(data.user.balance ?? 0);
     };
 
+    const resetAccount = async (confirmation: string, currentPassword: string) => {
+        const activeToken = token || localStorage.getItem('ptx_token') || localStorage.getItem('token');
+        if (!activeToken) throw new Error('Your session has expired. Sign in again.');
+        const res = await fetch(`${API}/api/account/reset`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+            body: JSON.stringify({ confirmation, currentPassword }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Unable to reset your account.');
+        localStorage.setItem('ptx_token', data.token);
+        localStorage.setItem('ptx_user', JSON.stringify(data.user));
+        localStorage.setItem('token', data.token);
+        setToken(data.token);
+        setUser(data.user);
+        setBalance(data.user.balance ?? 100000);
+    };
+
+    const deleteAccount = async (confirmation: string, currentPassword: string) => {
+        const activeToken = token || localStorage.getItem('ptx_token') || localStorage.getItem('token');
+        if (!activeToken) throw new Error('Your session has expired. Sign in again.');
+        const res = await fetch(`${API}/api/account`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeToken}` },
+            body: JSON.stringify({ confirmation, currentPassword }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Unable to delete your account.');
+        logout();
+    };
+
     const register = async (name: string, email: string, password: string) => {
         const res = await fetch(`${API}/api/register`, {
             method: 'POST',
@@ -164,7 +197,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     return (
-        <AuthContext.Provider value={{ user, token, balance, loading, login, changePassword, loginWithGoogle, register, verifySignup, logout, refreshBalance }}>
+        <AuthContext.Provider value={{ user, token, balance, loading, login, changePassword, resetAccount, deleteAccount, loginWithGoogle, register, verifySignup, logout, refreshBalance }}>
             {children}
         </AuthContext.Provider>
     );
@@ -175,3 +208,4 @@ export function useAuth() {
     if (!ctx) throw new Error('useAuth must be used within AuthProvider');
     return ctx;
 }
+

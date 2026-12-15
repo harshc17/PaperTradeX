@@ -7,12 +7,13 @@ import IndicesBanner from '@/components/dashboard/IndicesBanner';
 import ThemeToggle from '@/components/ThemeToggle';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Search, Bell, LogOut, ChevronDown, X, History, Clock, Info, KeyRound } from 'lucide-react';
+import { Search, Bell, LogOut, ChevronDown, X, History, Clock, Info, KeyRound, RotateCcw, Trash2 } from 'lucide-react';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { usePortfolio } from '@/context/PortfolioContext';
 import { API_URL } from '@/lib/config';
 import ChangePasswordDialog from '@/components/ChangePasswordDialog';
+import AccountManagementDialog from '@/components/AccountManagementDialog';
 
 // Comprehensive local stock index for instant zero-latency search.
 const QUICK_SYMBOLS = [
@@ -140,6 +141,7 @@ export default function Header() {
     const [showResults, setShowResults] = useState(false);
     const [showUserMenu, setShowUserMenu] = useState(false);
     const [showChangePassword, setShowChangePassword] = useState(false);
+    const [accountAction, setAccountAction] = useState<'reset' | 'delete' | null>(null);
     const [showMarketModal, setShowMarketModal] = useState(false);
     const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
     const [localResults, setLocalResults] = useState<any[]>([]);
@@ -148,6 +150,7 @@ export default function Header() {
     const marketModalRef = useRef<HTMLDivElement>(null);
     const searchAbortRef = useRef<AbortController | null>(null);
     const closeChangePassword = useCallback(() => setShowChangePassword(false), []);
+    const closeAccountAction = useCallback(() => setAccountAction(null), []);
 
     useEffect(() => {
         refreshBalance();
@@ -358,7 +361,7 @@ export default function Header() {
                                 <ChevronDown className={`w-4 h-4 text-ink-faint transition-colors ${showUserMenu ? 'rotate-180' : ''}`} />
                             </button>
                             {showUserMenu && (
-                                <div className="absolute right-0 top-full mt-2 w-56 bg-surface rounded-xl shadow-none border border-line overflow-hidden z-50">
+                                <div className="absolute right-0 top-full mt-2 w-64 bg-surface rounded-xl shadow-none border border-line overflow-hidden z-50">
                                     <div className="px-4 py-3 border-b border-line">
                                         <p className="font-semibold text-ink-heading text-sm">{user.name}</p>
                                         <p className="text-xs text-ink-faint">{user.email}</p>
@@ -379,6 +382,16 @@ export default function Header() {
                                         className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-semibold text-ink-muted hover:text-ink hover:bg-surface-3 transition-colors border-b border-line">
                                         <KeyRound className="w-4 h-4 text-primary" />
                                         Change password
+                                    </button>
+                                    <button onClick={() => { setShowUserMenu(false); setAccountAction('reset'); }}
+                                        className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-semibold text-amber-500 hover:bg-amber-500/10 transition-colors border-b border-line">
+                                        <RotateCcw className="w-4 h-4" />
+                                        Reset account
+                                    </button>
+                                    <button onClick={() => { setShowUserMenu(false); setAccountAction('delete'); }}
+                                        className="w-full flex items-center gap-3 px-4 py-2.5 text-xs font-semibold text-down hover:bg-down/10 transition-colors border-b border-line">
+                                        <Trash2 className="w-4 h-4" />
+                                        Delete account
                                     </button>
                                     <button onClick={handleLogout}
                                         className="w-full flex items-center gap-3 px-4 py-3 text-sm text-down hover:bg-down/10 transition-colors">
@@ -563,6 +576,7 @@ export default function Header() {
             )}
 
             {showChangePassword && <ChangePasswordDialog onClose={closeChangePassword} />}
+            {accountAction && <AccountManagementDialog action={accountAction} onClose={closeAccountAction} />}
 
             {/* Main navigation */}
             <div className="border-b border-line">
@@ -591,3 +605,4 @@ export default function Header() {
         </header>
     );
 }
+

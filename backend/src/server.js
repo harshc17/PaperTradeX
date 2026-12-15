@@ -13,7 +13,7 @@ const { OAuth2Client } = require('google-auth-library');
 const MarketDataService = require('./services/MarketData');
 const TradeEngine = require('./services/TradeEngine');
 const { assertTradable, isMarketIndex } = require('./services/MarketIndex');
-const { connectDB, User, PendingSignup, Order, TransactionHistory, WeeklyChallenge, WeeklyChallengeTrade, seedAdmin, RagVector, McpConnection } = require('./models');
+const { connectDB, User, PendingSignup, Portfolio, Order, TransactionHistory, WeeklyChallenge, WeeklyChallengeTrade, RagDocument, seedAdmin, RagVector, McpConnection } = require('./models');
 const NSEClient = require('./services/NSEClient');
 const HistoricalClient = require('./services/HistoricalClient');
 const closingQuote = require('./services/ClosingQuote');
@@ -284,6 +284,107 @@ app.post('/api/change-password', authLimiter, authenticateToken, async (req, res
         });
     } catch {
         res.status(503).json({ error: 'Unable to change your password right now. Please try again.' });
+    }
+});
+
+async function deleteAccountRecords(accountId, session) {
+    await Portfolio.deleteMany({ user: accountId }, { session });
+    await Order.deleteMany({ user: accountId }, { session });
+    await TransactionHistory.deleteMany({ user: accountId }, { session });
+    await WeeklyChallengeTrade.deleteMany({ user: accountId }, { session });
+    await WeeklyChallenge.deleteMany({ user: accountId }, { session });
+    await McpConnection.deleteMany({ user: accountId }, { session });
+    await RagDocument.deleteMany({ owner: accountId }, { session });
+}
+
+async function verifyAccountAction(account, currentPassword) {
+    if (!account.password_hash) return true;
+    if (typeof currentPassword !== 'string' || !currentPassword) return false;
+    return bcrypt.compare(currentPassword, account.password_hash);
+}
+
+app.post('/api/account/reset', authLimiter, authenticateToken, async (req, res) => {
+    const { confirmation, currentPassword } = req.body || {};
+    if (String(confirmation || '').trim().toUpperCase() !== 'RESET') {
+        return res.status(400).json({ error: 'Type RESET to confirm this account reset.' });
+    }
+
+    let session;
+    try {
+        const account = await User.findById(req.user.id);
+        if (!account) return res.status(404).json({ error: 'Account not found.' });
+        if (!(await verifyAccountAction(account, currentPassword))) {
+            return res.status(400).json({ error: account.password_hash ? 'Current password is incorrect.' : 'Confirm the account reset to continue.' });
+        }
+
+        session = await User.startSession();
+        let resetUser;
+        await session.withTransaction(async () => {
+            const current = await User.findOne({
+                _id: account._id,
+                tokenVersion: account.tokenVersion || 0,
+                password_hash: account.password_hash,
+            }).session(session);
+            if (!current) throw Object.assign(new Error('Your session changed. Sign in again before resetting the account.'), { status: 409 });
+
+            await deleteAccountRecords(current._id, session);
+            resetUser = await User.findOneAndUpdate(
+                { _id: current._id, tokenVersion: current.tokenVersion || 0 },
+                { $set: { balance: 100000 }, $inc: { tokenVersion: 1 } },
+                { new: true, session },
+            );
+            if (!resetUser) throw Object.assign(new Error('Your session changed. Sign in again before resetting the account.'), { status: 409 });
+        });
+
+        const token = jwt.sign(
+            { id: resetUser._id.toString(), role: resetUser.role, tokenVersion: resetUser.tokenVersion || 0 },
+            JWT_SECRET,
+            { expiresIn: JWT_EXPIRES_IN },
+        );
+        res.set('Cache-Control', 'no-store').json({
+            success: true,
+            token,
+            user: { id: resetUser._id, name: resetUser.name, email: resetUser.email, role: resetUser.role, balance: resetUser.balance },
+        });
+    } catch (error) {
+        res.status(error.status || 503).json({ error: error.status ? error.message : 'Unable to reset your account right now. Please try again.' });
+    } finally {
+        if (session) await session.endSession();
+    }
+});
+
+app.delete('/api/account', authLimiter, authenticateToken, async (req, res) => {
+    const { confirmation, currentPassword } = req.body || {};
+    if (String(confirmation || '').trim().toUpperCase() !== 'DELETE') {
+        return res.status(400).json({ error: 'Type DELETE to confirm account deletion.' });
+    }
+
+    let session;
+    try {
+        const account = await User.findById(req.user.id);
+        if (!account) return res.status(404).json({ error: 'Account not found.' });
+        if (!(await verifyAccountAction(account, currentPassword))) {
+            return res.status(400).json({ error: account.password_hash ? 'Current password is incorrect.' : 'Confirm account deletion to continue.' });
+        }
+
+        session = await User.startSession();
+        await session.withTransaction(async () => {
+            const current = await User.findOne({
+                _id: account._id,
+                tokenVersion: account.tokenVersion || 0,
+                password_hash: account.password_hash,
+            }).session(session);
+            if (!current) throw Object.assign(new Error('Your session changed. Sign in again before deleting the account.'), { status: 409 });
+
+            await deleteAccountRecords(current._id, session);
+            const deleted = await User.deleteOne({ _id: current._id, tokenVersion: current.tokenVersion || 0 }, { session });
+            if (deleted.deletedCount !== 1) throw Object.assign(new Error('Your session changed. Sign in again before deleting the account.'), { status: 409 });
+        });
+        res.set('Cache-Control', 'no-store').json({ success: true });
+    } catch (error) {
+        res.status(error.status || 503).json({ error: error.status ? error.message : 'Unable to delete your account right now. Please try again.' });
+    } finally {
+        if (session) await session.endSession();
     }
 });
 
@@ -1445,5 +1546,6 @@ async function start() {
 }
 
 start();
+
 
 
