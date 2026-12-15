@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const OTP_TTL_MS = 60 * 60 * 1000;
 
 module.exports = function passwordReset({ User, mailer, secret, hashPassword, now = () => new Date() }) {
     const digest = value => crypto.createHmac('sha256', secret).update(value).digest('hex');
@@ -12,10 +13,10 @@ module.exports = function passwordReset({ User, mailer, secret, hashPassword, no
             const hash = digest(`${email}:${code}`);
             const user = await User.findOneAndUpdate({ email, password_hash: { $ne: null },
                 $or: [{ resetOtpSentAt: null }, { resetOtpSentAt: { $lte: new Date(+time - 60000) } }] },
-            { $set: { resetOtpHash: hash, resetOtpExpires: new Date(+time + 600000), resetOtpAttempts: 0,
+            { $set: { resetOtpHash: hash, resetOtpExpires: new Date(+time + OTP_TTL_MS), resetOtpAttempts: 0,
                 resetOtpSentAt: time, resetPasswordToken: null, resetPasswordExpires: null } });
             if (!user) return;
-            try { await mailer.sendResetOtp(email, code); }
+            try { await mailer.sendResetOtp(email, code, user.name); }
             catch (error) {
                 await User.updateOne({ _id: user._id, resetOtpHash: hash }, { $set: { resetOtpHash: null, resetOtpSentAt: null } });
                 throw new Error('Email delivery is unavailable. Please try again later.');
@@ -47,3 +48,4 @@ module.exports = function passwordReset({ User, mailer, secret, hashPassword, no
         },
     };
 };
+

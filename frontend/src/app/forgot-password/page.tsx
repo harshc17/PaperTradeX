@@ -16,7 +16,7 @@ export default function ForgotPasswordPage() {
  const input='block min-w-0 w-full min-h-11 mt-2 px-4 py-3 rounded-xl bg-surface-2 border border-line focus:ring-2 focus:ring-primary';
  return <main className="min-h-[100svh] min-w-0 bg-[var(--bg)] text-ink flex items-start sm:items-center justify-center px-4 py-6 sm:p-6"><section className="min-w-0 break-words w-full max-w-md rounded-2xl border border-line bg-[var(--surface)] p-4 sm:p-8">
  <div className="mb-6 flex items-center justify-between gap-2"><BrandLogo className="text-[18px] min-[360px]:text-xl sm:text-[26px]" /><ThemeToggle /></div><h1 className="text-2xl font-medium mb-3">{step==='email'?'Forgot password?':step==='code'?'Check your email':step==='password'?'Set a new password':'Password updated'}</h1>
- <p className="text-sm text-ink-muted mb-6">{step==='email'?'Enter your account email to request a reset code.':step==='code'?`If ${email} has a password account, a six-digit code has been sent. Check spam too. The code expires in 10 minutes.`:step==='password'?'Use at least 8 characters with a letter and a number.':'Your password has changed. Sign in again on your devices.'}</p>
+ <p className="text-sm text-ink-muted mb-6">{step==='email'?'Enter your account email to request a reset code.':step==='code'?`If ${email} has a password account, a six-digit code has been sent. Check spam too. The code expires in 60 minutes.`:step==='password'?'Use at least 8 characters with a letter and a number.':'Your password has changed. Sign in again on your devices.'}</p>
  {error&&<p role="alert" className="text-down mb-4">{error}</p>}
  {step!=='done'&&<form onSubmit={submit} className="space-y-4">
  {step==='email'&&<label className="block">Email address<input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)} className={input}/></label>}
@@ -27,3 +27,4 @@ export default function ForgotPasswordPage() {
  {(step==='code'||step==='password')&&<button disabled={busy} onClick={()=>{setStep('email');setToken('');setCode('');setError('')}} className="min-h-11 block text-left text-ink-muted mt-1">Start again</button>}
  <Link href="/login" className="inline-flex min-h-11 items-center text-primary mt-4">Back to login</Link></section></main>;
 }
+

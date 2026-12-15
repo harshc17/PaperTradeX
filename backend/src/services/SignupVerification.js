@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const OTP_TTL_MS = 60 * 60 * 1000;
 
 module.exports = function signupVerification({ PendingSignup, User, mailer, secret, now = () => new Date() }) {
     const digest = (email, code) => crypto.createHmac('sha256', secret).update(`signup:${email}:${code}`).digest('hex');
@@ -13,13 +14,13 @@ module.exports = function signupVerification({ PendingSignup, User, mailer, secr
             // The unique email index makes concurrent sends share the cooldown.
             try {
                 await PendingSignup.findOneAndUpdate({ email, $or: [{ sentAt: null }, { sentAt: { $lte: new Date(+time - 60000) } }] },
-                    { $set: { name, phone, password_hash, otpHash, attempts: 0, sentAt: time, expiresAt: new Date(+time + 600000) } },
+                    { $set: { name, phone, password_hash, otpHash, attempts: 0, sentAt: time, expiresAt: new Date(+time + OTP_TTL_MS) } },
                     { upsert: true, setDefaultsOnInsert: true });
             } catch (error) {
                 if (error.code === 11000) throw new Error('Please wait 60 seconds before requesting another code.');
                 throw error;
             }
-            try { await mailer.sendSignupOtp(email, code); }
+            try { await mailer.sendSignupOtp(email, code, name); }
             catch {
                 await PendingSignup.deleteOne({ email, otpHash });
                 throw new Error('Email delivery is unavailable. Please try again later.');
@@ -38,3 +39,4 @@ module.exports = function signupVerification({ PendingSignup, User, mailer, secr
         },
     };
 };
+

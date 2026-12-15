@@ -137,7 +137,7 @@ export default function AuthPage() {
 
                     <form onSubmit={handleSubmit} className="space-y-4">
                         {verificationPending ? <div>
-                            <p className="mb-4 break-words text-sm text-ink-muted">Enter the six-digit code sent to {email}. It expires in 10 minutes.</p>
+                            <p className="mb-4 break-words text-sm text-ink-muted">Enter the six-digit code sent to {email}. It expires in 60 minutes.</p>
                             <label htmlFor="signup-code" className="block text-xs font-semibold text-ink-muted mb-1.5">Email verification code</label>
                             <input id="signup-code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} className={inputCls} />
                         </div> : <>
@@ -211,3 +211,4 @@ export default function AuthPage() {
         </div>
     );
 }
+

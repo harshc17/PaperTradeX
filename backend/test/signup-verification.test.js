@@ -51,7 +51,8 @@ test('resend is throttled; five incorrect codes lock verification', async () => 
     x.advance(61000); await x.service.request(details); await x.service.verify(details.email, x.code); assert.equal(x.accounts.length, 1);
 });
 test('expired code and delivery failure cannot create accounts', async () => {
-    const x = setup(); await x.service.request(details); x.advance(600001);
+    const x = setup(); await x.service.request(details); x.advance(3600001);
     await assert.rejects(x.service.verify(details.email, x.code)); assert.equal(x.accounts.length, 0);
     x.failDelivery(); await assert.rejects(x.service.request(details), /unavailable/); assert.equal(x.row, null);
 });
+
