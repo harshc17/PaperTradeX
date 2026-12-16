@@ -41,14 +41,3 @@ coverage/
 .claude/
 replace_colors.js
 _smoke_test.js
-
-# Local browser and visual QA artifacts
-/.codex-remote-attachments/
-/vlc-help.txt
-/design/**/*.png
-/design/**/*.jpg
-/design/**/*.jpeg
-/design/**/*.webp
-/design/**/*.mp4
-/design/**/*.zip
-/design/**/*.json
