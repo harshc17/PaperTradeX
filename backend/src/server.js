@@ -711,7 +711,7 @@ async function getClosedMarketPrice(symbol, fallbackPrice = null) {
 
     if (!(price > 0) && cachedDay === dateKey && typeof cached?.price === 'number' && cached.price > 0) {
         price = cached.price;
-        source = 'cache';
+        source = cached.source?.startsWith('last-known:') ? cached.source : 'last-known:cache';
         change = cached.change ?? change;
         dayChange = cached.dayChange ?? dayChange;
         prevClose = cached.prevClose ?? prevClose;
@@ -1146,8 +1146,11 @@ app.post('/api/ai/market-news/refresh', authenticateToken, async (req, res) => {
 
 app.get('/api/indices', async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    await marketDataService._fetchIndices();
     const keys = ['^NSEI', '^BSESN', '^NSEBANK', '^MIDCPNIFTY', '^FINNIFTY', '^BANKEX'];
+    const refresh = marketDataService._fetchIndices().catch(() => {});
+    if (!keys.every(key => marketDataService.cache[key])) {
+        await Promise.race([refresh, new Promise(resolve => setTimeout(resolve, 2500))]);
+    }
     res.json(Object.fromEntries(keys.filter(key => marketDataService.cache[key]).map(key => [key, marketDataService.cache[key]])));
 });
 
@@ -1157,10 +1160,18 @@ app.get('/api/indices', async (req, res) => {
 async function displayQuote(symbol) {
     const key = quoteKey(symbol);
     if (isMarketIndex(key)) {
-        await marketDataService._fetchIndices();
+        const refresh = marketDataService._fetchIndices().catch(() => {});
+        if (!marketDataService.cache[key]) await Promise.race([refresh, new Promise(resolve => setTimeout(resolve, 2500))]);
         return marketDataService.cache[key] || null;
     }
-    if (!NSEClient.constructor.isMarketHours()) return getClosedMarketPrice(key);
+    if (!NSEClient.constructor.isMarketHours()) {
+        const close = await getClosedMarketPrice(key);
+        if (close) return close;
+        const cached = marketDataService.cache[key];
+        return cached?.price > 0 && Number.isFinite(quoteTime(cached.timestamp))
+            ? { ...cached, source: `last-known:${cached.source || 'unknown'}`, stale: true }
+            : null;
+    }
     if (key.startsWith('^')) return marketDataService.cache[key] || null;
     marketDataService.subscribe(key);
     const cached = marketDataService.cache[key];
@@ -1168,7 +1179,18 @@ async function displayQuote(symbol) {
         void marketDataService.refreshSymbol(key, NSEClient._inBackoff).catch(() => {});
         return cached;
     }
-    return marketDataService.refreshSymbol(key, NSEClient._inBackoff);
+    // Let a completed-session close populate the display while live reads
+    // recover. A later live quote replaces it using its actual timestamp.
+    const available = promise => promise.then(quote => {
+        if (!(quote?.price > 0)) throw new Error('Quote unavailable');
+        return quote;
+    });
+    try {
+        return await Promise.any([
+            available(marketDataService.refreshSymbol(key, NSEClient._inBackoff)),
+            available(marketDataService.lastKnownClose(key)),
+        ]);
+    } catch { return null; }
 }
 
 async function sendStockDetail(res, symbol, details) {
@@ -1182,7 +1204,7 @@ async function sendStockDetail(res, symbol, details) {
         regularMarketPreviousClose: quote?.prevClose ?? (quote ? quote.price - quote.change : null),
         quoteTimestamp: quote?.timestamp ?? null,
         dataSource: quote?.source || 'unavailable',
-        stale: NSEClient.constructor.isMarketHours() && !isFreshQuote(quote),
+        stale: !!quote?.stale || !!quote?.source?.startsWith('last-known:') || (NSEClient.constructor.isMarketHours() && !isFreshQuote(quote)),
     });
 }
 
@@ -1194,7 +1216,7 @@ app.get('/api/stock/:symbol/realtime', async (req, res) => {
         if (!quote) return res.status(503).json({ error: 'Exchange quote unavailable', symbol: key });
         return res.json({ ...quote, symbol: key,
             marketOpen: NSEClient.constructor.isMarketHours(),
-            stale: NSEClient.constructor.isMarketHours() && !isFreshQuote(quote) });
+            stale: !!quote.stale || !!quote.source?.startsWith('last-known:') || (NSEClient.constructor.isMarketHours() && !isFreshQuote(quote)) });
     } catch {
         return res.status(503).json({ error: 'Exchange quote temporarily unavailable' });
     }
@@ -1514,6 +1536,7 @@ async function start() {
             throw new Error('MONGODB_URI is required in production');
         }
         await connectDB();
+        await marketDataService.restoreSnapshots();
         await seedAdmin();
         await require('./services/RagSetup').buildConfiguredIndex(RagVector);
         server.listen(PORT, '0.0.0.0', () => {
@@ -1546,6 +1569,5 @@ async function start() {
 }
 
 start();
-
 
 

@@ -10,7 +10,10 @@ function quoteTime(value) {
 }
 function isFreshQuote(quote) {
     const at = quoteTime(quote?.timestamp);
-    return quote?.price > 0 && Number.isFinite(at) && Date.now() - at <= 60000 && at <= Date.now() + 5000;
+    const source = quote?.source || '';
+    return !source.startsWith('last-known:') && !source.startsWith('official-nse-') &&
+        !['daily-session-close', 'historical-session-close', 'yahoo-session-close'].includes(source) &&
+        quote?.price > 0 && Number.isFinite(at) && Date.now() - at <= 60000 && at <= Date.now() + 5000;
 }
 function nseQuoteTime(value) {
     // NSE timestamps are exchange-local and commonly use DD-MMM-YYYY.
