@@ -358,8 +358,9 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
 
     // A single quote pipeline serves both held symbols and open stock pages.
     useEffect(() => {
-        let cancelled = false, busy = false;
-        const controller = new AbortController();
+        let cancelled = false;
+        const requests = new Map<string, AbortController>();
+        const nextAttempt = new Map<string, number>();
         const sessionDate = marketStatus?.returnSessionDate;
         const soldToday = transactions.filter(t => t.type === 'SELL' && sessionDate &&
             new Date(Date.parse(t.createdAt) + 330 * 60000).toISOString().slice(0, 10) === sessionDate);
@@ -368,23 +369,37 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         const socket = getSocket();
         const subscribe = () => symbols.forEach(key => socket.emit('subscribe', key));
         subscribe(); socket.on('connect', subscribe);
-        const refresh = async () => {
-            if (busy) return;
-            busy = true;
-            await Promise.allSettled(symbols.map(async key => {
+        const refresh = () => {
+            symbols.forEach(key => {
+                if (requests.has(key) || Date.now() < (nextAttempt.get(key) || 0)) return;
                 if (marketOpen && socket.connected && Date.now() - (lastSocketQuoteAt.current[key] || 0) < 8000) return;
-                const response = await fetch(`${API}/api/stock/${encodeURIComponent(key)}/realtime`, { cache: 'no-store', signal: controller.signal });
-                if (response.ok) {
-                    const quote = await response.json();
-                    if (!cancelled) applyQuotes({ [key]: quote });
-                }
-            }));
-            busy = false;
+                const controller = new AbortController();
+                requests.set(key, controller);
+                const timeout = setTimeout(() => controller.abort(), 12000);
+                void (async () => {
+                    let delay = marketOpen ? 15000 : 60000;
+                    try {
+                        const response = await fetch(`${API}/api/stock/${encodeURIComponent(key)}/realtime`, {
+                            cache: 'no-store', signal: controller.signal,
+                        });
+                        if (!response.ok) return;
+                        const quote = await response.json();
+                        if (!cancelled) applyQuotes({ [key]: quote });
+                        const at = Date.parse(quote?.timestamp || '');
+                        if (marketOpen && Number.isFinite(at) && Date.now() - at <= 60000 && quote.source !== 'official-nse-cash-close') delay = 1000;
+                    } catch { /* retry this symbol independently */ }
+                    finally {
+                        clearTimeout(timeout);
+                        requests.delete(key);
+                        nextAttempt.set(key, Date.now() + delay);
+                    }
+                })();
+            });
         };
         refresh();
         const interval = setInterval(refresh, marketOpen ? 1000 : 60000);
         return () => {
-            cancelled = true; controller.abort(); clearInterval(interval); socket.off('connect', subscribe);
+            cancelled = true; requests.forEach(controller => controller.abort()); clearInterval(interval); socket.off('connect', subscribe);
             symbols.forEach(key => socket.emit('deprioritize', key));
         };
     }, [holdings, transactions, watched, marketOpen, marketStatus?.returnSessionDate, applyQuotes]);
@@ -442,7 +457,8 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     return (
         <PortfolioContext.Provider value={{
             holdingsReady: holdingsLoaded, portfolioError,
-            pricesStale: holdings.some(h => !quoteTimes[h.symbol] || (!!marketOpen && now - quoteTimes[h.symbol] > 60000)),
+            pricesStale: holdings.some(h => !quoteTimes[h.symbol] || quoteSources[h.symbol]?.startsWith('last-known:') ||
+                (!!marketOpen && (quoteSources[h.symbol] === 'official-nse-cash-close' || now - quoteTimes[h.symbol] > 60000))),
             quoteTimes, quoteSources, livePreviousClose, watchSymbol,
             holdings: enrichedHoldings,
             portfolioXirr,
