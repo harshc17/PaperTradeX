@@ -14,7 +14,7 @@
  */
 
 const YahooFinance = require('yahoo-finance2').default;
-const yf = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'],
+const yahooClient = new YahooFinance({ suppressNotices: ['yahooSurvey', 'ripHistorical'],
     fetch: (url, options = {}) => fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(10000) }),
 });
 const { providerSymbol } = require('./InstrumentAliases');
@@ -52,6 +52,9 @@ const quoteRecovery = require('./QuoteRecovery')({
         return result;
     },
 });
+// Keep every Yahoo read under the same provider cooldown, including charts.
+const yf = Object.fromEntries(['chart', 'search', 'quote', 'quoteCombine'].map(method =>
+    [method, (...args) => quoteRecovery.read(() => yahooClient[method](...args))]));
 
 function aggregateDaily(quotes) {
     const days = new Map();
@@ -384,7 +387,7 @@ module.exports = {
                 try {
                     const result = await yf.quote(providers.slice(offset, offset + 100), {}, { validateResult: false });
                     quotes.push(...(Array.isArray(result) ? result : []));
-                } catch (error) { quoteRecovery.failed(error); lastError = error; }
+                } catch (error) { lastError = error; }
             }
             if (!quotes.length && lastError) throw lastError;
             const exact = new Map(quotes.filter(q => q?.symbol && q.regularMarketPrice > 0).map(q => [q.symbol.toUpperCase(), q]));
@@ -409,7 +412,6 @@ module.exports = {
                     return data;
                 }
             } catch (e) {
-                quoteRecovery.failed(e);
                 if (e.name === 'FailedYahooValidationError' && e.result) {
                     // quoteCombine validates the entire batch even when validation
                     // is disabled; recover only this exact, usable instrument.
