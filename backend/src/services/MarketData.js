@@ -180,13 +180,27 @@ class MarketDataService {
 
     /** Fetch all major indices in one call (NSE) + SENSEX fallback via Yahoo */
     async _fetchIndices() {
-        return this.indexReads.load('indices', NSEClient.constructor.isMarketHours() ? 3000 : 60000, () => this._loadIndices());
+        const refresh = this.indexReads.load('indices', NSEClient.constructor.isMarketHours() ? 3000 : 60000, () => this._loadIndices());
+        let timer;
+        try {
+            const result = await Promise.race([refresh, new Promise(resolve => { timer = setTimeout(() => resolve(null), 3000); })]);
+            if (result) return result;
+            return Object.fromEntries(TRACKED_INDICES.filter(index => this.cache[index.key])
+                .map(index => [index.key, this.cache[index.key]]));
+        } finally { clearTimeout(timer); }
     }
 
     async _loadIndices() {
         const updates = {};
 
         const now = Date.now();
+        const closeRead = OfficialIndexSnapshot.latest().catch(() => ({}));
+        void closeRead.then(closes => {
+            for (const [key, quote] of Object.entries(closes)) {
+                if (this.cache[key] && quoteTime(this.cache[key].timestamp) >= quoteTime(quote.timestamp)) continue;
+                this.cache[key] = quote;
+            }
+        });
 
         // ── 1. NSE allIndices (covers Nifty 50, Bank Nifty, sometimes SENSEX) ──
         if (now >= this._allIndicesCooldownUntil) {
@@ -202,7 +216,7 @@ class MarketDataService {
 
                 const indices = data?.data || [];
                 for (const idx of indices) {
-                    const key = NSE_INDEX_MAP[idx.index];
+                    const key = NSE_INDEX_MAP[idx.index?.trim().toUpperCase()];
                     if (!key) continue;
                     const at = nseQuoteTime(data.timestamp || idx.lastUpdateTime);
                     if (!Number.isFinite(at)) continue;
@@ -253,7 +267,7 @@ class MarketDataService {
         }
 
         if (!updates['^MIDCPNIFTY'] || !updates['^FINNIFTY'] || !NSEClient.constructor.isMarketHours()) {
-            const closes = await OfficialIndexSnapshot.latest();
+            const closes = await closeRead;
             for (const [key, quote] of Object.entries(closes)) {
                 if (NSEClient.constructor.isMarketHours() && updates[key]) continue;
                 if (this.cache[key] && quoteTime(this.cache[key].timestamp) > quoteTime(quote.timestamp)) continue;
