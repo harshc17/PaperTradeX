@@ -1,12 +1,40 @@
 // The public chart endpoint is independent of Yahoo's cookie/crumb quote API.
 // Keep exchange identity and observation time; never manufacture a fresh tick.
 module.exports = function createQuoteRecovery({ fetchChart, now = Date.now }) {
-    let blockedUntil = 0;
+    let blockedUntil = 0, failures = 0, queued = 0, lastStart = 0;
+    let tail = Promise.resolve();
     const pending = new Map(), cache = new Map();
+    const failed = error => {
+        if (/429|Too Many Requests|crumb|401|403/i.test(error?.message || '')) {
+            failures = Math.min(failures + 1, 4);
+            blockedUntil = Math.max(blockedUntil, now() + Math.min(300000, 60000 * 2 ** (failures - 1)));
+        }
+    };
     return {
         blocked: () => now() < blockedUntil,
-        failed(error) {
-            if (/429|Too Many Requests|crumb|401|403/i.test(error?.message || '')) blockedUntil = now() + 60000;
+        failed,
+        // Share a paced request queue across quotes, charts and index reads.
+        // A provider rejection pauses queued reads as well as new ones.
+        read(operation) {
+            if (now() < blockedUntil || queued >= 16) return Promise.reject(new Error('Market data provider cooling down'));
+            queued++;
+            const request = tail.then(async () => {
+                if (now() < blockedUntil) throw new Error('Market data provider cooling down');
+                const delay = Math.max(0, 750 - (now() - lastStart));
+                if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+                if (now() < blockedUntil) throw new Error('Market data provider cooling down');
+                lastStart = now();
+                try {
+                    const result = await operation();
+                    failures = 0;
+                    return result;
+                } catch (error) {
+                    failed(error);
+                    throw error;
+                }
+            }).finally(() => { queued--; });
+            tail = request.catch(() => {});
+            return request;
         },
         async chart(symbol) {
             if (cache.get(symbol)?.until > now()) return cache.get(symbol).value;
