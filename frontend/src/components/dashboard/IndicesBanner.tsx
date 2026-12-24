@@ -72,6 +72,8 @@ export default function IndicesBanner() {
                                     <span className={`text-[13px] sm:text-sm font-medium tabular-nums font-num ${isUp ? 'text-up' : 'text-down'}`}>
                                         {q.change < 0 ? '−' : ''}{fmt(Math.abs(q.change))} ({q.dayChange < 0 ? '−' : ''}{Math.abs(q.dayChange).toFixed(2)}%)
                                     </span>
+                                    {(q.source?.startsWith('last-known:') || q.source === 'official-nse-close') &&
+                                        <span className="text-xs text-ink-faint">Last known</span>}
                                 </div>
                             ) : attempted ? <span className="text-xs text-ink-faint">Unavailable</span> : (
                                 <div className="w-28 h-4 shimmer rounded" />
