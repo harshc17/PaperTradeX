@@ -20,6 +20,8 @@ export function stockQuote(state: QuoteState, symbol: string, now = Date.now()) 
     const change = price !== null && previousClose > 0
         ? Number((price - previousClose).toFixed(2)) : state.liveChanges[key] ?? 0;
     const stale = price === null || !timestamp || timestamp > now + 5000
+        || !!state.quoteSources[key]?.startsWith('last-known:')
+        || (!!state.marketOpen && state.quoteSources[key] === 'official-nse-cash-close')
         || (!!state.marketOpen && now - timestamp > 60000);
     return { price, change, percent: previousClose > 0 ? change / previousClose * 100 : 0,
         previousClose, timestamp, source: state.quoteSources[key], stale, marketOpen: state.marketOpen };
