@@ -14,7 +14,17 @@ const IndexIntraday = require('./IndexIntraday');
 const PublicReadCache = require('./PublicReadCache');
 const { isMarketIndex } = require('./MarketIndex');
 const closingQuote = require('./ClosingQuote');
+const OfficialCashClose = require('./OfficialCashClose');
 const returnSessionDate = require('./ReturnSession');
+const quoteStore = require('./MarketQuoteStore');
+
+function lastCompletedSession(now = new Date()) {
+    const ist = new Date(+now + 330 * 60000);
+    const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+    const day = ist.toISOString().slice(0, 10);
+    const sessionEnd = new Date(`${day}T18:00:00+05:30`);
+    return returnSessionDate(new Date(+sessionEnd - (minutes < 930 ? 86400000 : 0)), NSEClient.constructor.HOLIDAYS);
+}
 
 // We use NSEClient.constructor.isMarketHours() instead.
 
@@ -82,6 +92,19 @@ class MarketDataService {
         this.defaultSymbols = new Set(defaults);
     }
 
+    async restoreSnapshots() {
+        for (const q of await quoteStore.restore()) {
+            const key = quoteKey(q.symbol), at = quoteTime(q.timestamp);
+            if (!(q.price > 0) || !Number.isFinite(at) || at > Date.now() + 5000 ||
+                (this.cache[key] && quoteTime(this.cache[key].timestamp) >= at)) continue;
+            const restored = { symbol: key, shortname: q.shortname || key, price: q.price,
+                prevPrice: q.price, change: q.change, prevClose: q.prevClose, dayChange: q.dayChange,
+                timestamp: new Date(at), source: `last-known:${q.source || 'unknown'}` };
+            this.cache[key] = restored;
+            if (!key.startsWith('^') && !key.endsWith('.BO')) this.cache[key + '.NS'] = restored;
+        }
+    }
+
     /** Subscribe to live updates for a symbol (bare NSE symbol, no .NS suffix) */
     subscribe(symbol, viewerId = null) {
         if (typeof symbol !== 'string' || !symbol.trim()) return null;
@@ -138,7 +161,8 @@ class MarketDataService {
             source,
         };
         this.cache[bare] = data;
-        if (!sameTick && !isMarketIndex(bare) && isFreshQuote(data)) TradeEngine.processMarketTick(bare, price).catch(() => {});
+        quoteStore.record(data);
+        if (!sameTick && source !== 'official-nse-cash-close' && !isMarketIndex(bare) && isFreshQuote(data)) TradeEngine.processMarketTick(bare, price).catch(() => {});
         if (!bare.startsWith('^') && !bare.endsWith('.BO')) this.cache[bare + '.NS'] = data;
 
         // Emit lightweight price_tick for priority symbols
@@ -187,6 +211,16 @@ class MarketDataService {
         const updates = {};
 
         const now = Date.now();
+        // Read the completed-session report in parallel so a slow live provider
+        // cannot hold the index display empty during an outage.
+        const closeRead = OfficialIndexSnapshot.latest().catch(() => ({}));
+        void closeRead.then(closes => {
+            for (const [key, quote] of Object.entries(closes)) {
+                if (this.cache[key] && quoteTime(this.cache[key].timestamp) >= quoteTime(quote.timestamp)) continue;
+                this.cache[key] = quote;
+                quoteStore.record(quote);
+            }
+        });
 
         // ── 1. NSE allIndices (covers Nifty 50, Bank Nifty, sometimes SENSEX) ──
         if (now >= this._allIndicesCooldownUntil) {
@@ -242,7 +276,9 @@ class MarketDataService {
         // must not become the permanent closing quote for the whole evening.
         {
             await Promise.allSettled(['^MIDCPNIFTY', '^FINNIFTY'].filter(key => !updates[key]).map(async key => {
-                const series = await this.intradayReads.load(key, 5000, () => IndexIntraday.historical(key));
+                const series = await this.intradayReads.load(key, 15000,
+                    () => IndexIntraday.historical(key).catch(() => null), () => true);
+                if (!series) return;
                 const point = series.data.at(-1);
                 if (!point || !(series.prevClose > 0)) return;
                 const change = point.close - series.prevClose;
@@ -253,11 +289,12 @@ class MarketDataService {
         }
 
         if (!updates['^MIDCPNIFTY'] || !updates['^FINNIFTY'] || !NSEClient.constructor.isMarketHours()) {
-            const closes = await OfficialIndexSnapshot.latest();
+            const closes = await closeRead;
             for (const [key, quote] of Object.entries(closes)) {
                 if (NSEClient.constructor.isMarketHours() && updates[key]) continue;
                 if (this.cache[key] && quoteTime(this.cache[key].timestamp) > quoteTime(quote.timestamp)) continue;
                 this.cache[key] = quote;
+                quoteStore.record(quote);
                 updates[key] = quote;
             }
         }
@@ -272,12 +309,25 @@ class MarketDataService {
         return this.refreshSymbol(key, NSEClient._inBackoff);
     }
 
+    // Provide a dated close while the live providers recover. The original
+    // timestamp and source keep this quote ineligible for live trade execution.
+    async lastKnownClose(symbol) {
+        const key = quoteKey(symbol);
+        try {
+            const close = await OfficialCashClose.quote(key, lastCompletedSession());
+            if (!(close?.price > 0)) return null;
+            return this._updateCache(key, close.price, close.change, close.dayChange,
+                this.cache[key]?.shortname || key, close.timestamp, close.source);
+        } catch { return null; }
+    }
+
     async refreshSymbol(bare, skipNse = false) {
         bare = quoteKey(bare);
         if (this.quoteRequests.has(bare)) return this.quoteRequests.get(bare);
         const request = (async () => {
             const cached = this.cache[bare];
-            if (cached && Date.now() - new Date(cached.timestamp).getTime() < 3000) return cached;
+            if (cached && !cached.source?.startsWith('last-known:') &&
+                Date.now() - new Date(cached.timestamp).getTime() < 3000) return cached;
             if (!skipNse && !bare.endsWith('.BO')) {
                 try {
                     // A blocked NSE session must not hold up the quote fallback
@@ -303,9 +353,20 @@ class MarketDataService {
                 if (q?.regularMarketPrice > 0) {
                     const data = this._updateCache(bare, q.regularMarketPrice, q.regularMarketChange,
                         q.regularMarketChangePercent, q.shortName, q.regularMarketTime, 'yahoo-fallback');
-                    return data;
+                    const closeTime = Date.parse(`${lastCompletedSession()}T15:30:00+05:30`);
+                    if (quoteTime(data?.timestamp) >= closeTime) return data;
                 }
             } catch { /* preserve last known quote without inventing a price */ }
+            // When live providers are unavailable, show the last completed
+            // official NSE close with its original timestamp. It remains stale
+            // during the next session and cannot trigger market orders.
+            try {
+                const close = await OfficialCashClose.quote(bare, lastCompletedSession());
+                if (close?.price > 0) {
+                    return this._updateCache(bare, close.price, close.change, close.dayChange,
+                        cached?.shortname || bare, close.timestamp, close.source);
+                }
+            } catch { /* retain the last known quote if the archive is unavailable */ }
             return cached;
         })();
         this.quoteRequests.set(bare, request);
@@ -316,9 +377,9 @@ class MarketDataService {
         this.pruneSubscriptions();
         const updates = {};
         const toFetch = [...new Set([
+            ...Array.from(this.prioritySymbols),
             ...EXTRA_STOCKS,
             ...Array.from(this.subscribers),
-            ...Array.from(this.prioritySymbols),
         ])].filter(s => !s.startsWith('^'));
 
         await Promise.allSettled(
