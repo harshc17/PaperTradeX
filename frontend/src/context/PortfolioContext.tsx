@@ -138,6 +138,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         return () => setWatched(prev => ({ ...prev, [key]: Math.max(0, (prev[key] || 0) - 1) }));
     }, []);
     const lastSocketQuoteAt = useRef<Record<string, number>>({});
+    const nextQuoteAttempt = useRef(new Map<string, number>());
     const [liveChanges, setLiveChanges] = useState<Record<string, number>>({});
     const [livePreviousClose, setLivePreviousClose] = useState<Record<string, number>>({});
     const [marketOpen, setMarketOpen] = useState<boolean | null>(null);
@@ -358,8 +359,9 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
 
     // A single quote pipeline serves both held symbols and open stock pages.
     useEffect(() => {
-        let cancelled = false, busy = false;
-        const controller = new AbortController();
+        let cancelled = false;
+        const requests = new Map<string, AbortController>();
+        const nextAttempt = nextQuoteAttempt.current;
         const sessionDate = marketStatus?.returnSessionDate;
         const soldToday = transactions.filter(t => t.type === 'SELL' && sessionDate &&
             new Date(Date.parse(t.createdAt) + 330 * 60000).toISOString().slice(0, 10) === sessionDate);
@@ -368,23 +370,45 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         const socket = getSocket();
         const subscribe = () => symbols.forEach(key => socket.emit('subscribe', key));
         subscribe(); socket.on('connect', subscribe);
-        const refresh = async () => {
-            if (busy) return;
-            busy = true;
-            await Promise.allSettled(symbols.map(async key => {
-                if (marketOpen && socket.connected && Date.now() - (lastSocketQuoteAt.current[key] || 0) < 8000) return;
-                const response = await fetch(`${API}/api/stock/${encodeURIComponent(key)}/realtime`, { cache: 'no-store', signal: controller.signal });
-                if (response.ok) {
-                    const quote = await response.json();
-                    if (!cancelled) applyQuotes({ [key]: quote });
-                }
-            }));
-            busy = false;
+        const refresh = () => {
+            if (document.visibilityState === 'hidden') return;
+            // Keep the live stream as the first choice. Stagger REST fallbacks
+            // so a large portfolio does not send a request per symbol at once.
+            const due = symbols.filter(key => !requests.has(key) && Date.now() >= (nextAttempt.get(key) || 0) &&
+                !(marketOpen && socket.connected && Date.now() - (lastSocketQuoteAt.current[key] || 0) < 8000))
+                .sort((a, b) => (nextAttempt.get(a) || 0) - (nextAttempt.get(b) || 0));
+            due.slice(0, Math.max(0, 3 - requests.size)).forEach(key => {
+                const controller = new AbortController();
+                requests.set(key, controller);
+                const timeout = setTimeout(() => controller.abort(), 75000);
+                void (async () => {
+                    let delay = marketOpen ? 30000 : 60000;
+                    try {
+                        const response = await fetch(`${API}/api/stock/${encodeURIComponent(key)}/realtime`, {
+                            cache: 'no-store', signal: controller.signal,
+                        });
+                        if (response.status === 429) {
+                            const seconds = Number(response.headers.get('Retry-After'));
+                            delay = Math.max(delay, (Number.isFinite(seconds) ? seconds : 30) * 1000);
+                        }
+                        if (!response.ok) return;
+                        const quote = await response.json();
+                        if (!cancelled) applyQuotes({ [key]: quote });
+                    } catch { /* retry this symbol independently */ }
+                    finally {
+                        clearTimeout(timeout);
+                        requests.delete(key);
+                        if (!cancelled) nextAttempt.set(key, Date.now() + delay);
+                    }
+                })();
+            });
         };
         refresh();
-        const interval = setInterval(refresh, marketOpen ? 1000 : 60000);
+        const interval = setInterval(refresh, 5000);
+        document.addEventListener('visibilitychange', refresh);
         return () => {
-            cancelled = true; controller.abort(); clearInterval(interval); socket.off('connect', subscribe);
+            cancelled = true; requests.forEach(controller => controller.abort()); clearInterval(interval); socket.off('connect', subscribe);
+            document.removeEventListener('visibilitychange', refresh);
             symbols.forEach(key => socket.emit('deprioritize', key));
         };
     }, [holdings, transactions, watched, marketOpen, marketStatus?.returnSessionDate, applyQuotes]);
