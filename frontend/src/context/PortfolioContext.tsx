@@ -124,6 +124,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     const [holdingsLoaded, setHoldingsLoaded] = useState(false);
     const [portfolioError, setPortfolioError] = useState<string | null>(null);
     const portfolioRequest = useRef(0);
+    const portfolioInFlight = useRef<Promise<void> | null>(null);
     const pendingTrades = useRef(new Map<string, string>());
     const [transactionsLoaded, setTransactionsLoaded] = useState(false);
     const [livePrices, setLivePrices] = useState<Record<string, number>>({});
@@ -148,22 +149,24 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
 
     const getToken = () => localStorage.getItem('ptx_token') || localStorage.getItem('token') || '';
 
-    const refreshPortfolio = useCallback(async () => {
+    const refreshPortfolio = useCallback(() => {
+        // Refresh buttons, timers and page-resume events share one request.
+        if (portfolioInFlight.current) return portfolioInFlight.current;
         const token = getToken();
-        if (!token) return;
+        if (!token) return Promise.resolve();
         const requestId = ++portfolioRequest.current;
-        try {
-            const res = await fetch(`${API}/api/portfolio`, {
-                headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(15000),
-            });
-            if (requestId !== portfolioRequest.current) return;
-            if (res.status === 401 || res.status === 403) {
-                clearAuthState();
-                setPortfolioError('Your session expired. Please sign in again to load your holdings.');
-                return;
-            }
-            if (!res.ok) throw new Error('Holdings request failed');
-            if (res.ok) {
+        const request: Promise<void> = (async () => {
+            try {
+                const res = await fetch(`${API}/api/portfolio`, {
+                    headers: { Authorization: `Bearer ${token}` }, cache: 'no-store', signal: AbortSignal.timeout(90000),
+                });
+                if (requestId !== portfolioRequest.current) return;
+                if (res.status === 401 || res.status === 403) {
+                    clearAuthState();
+                    setPortfolioError('Your session expired. Please sign in again to load your holdings.');
+                    return;
+                }
+                if (!res.ok) throw new Error('Holdings request failed');
                 const data = await res.json();
                 if (requestId !== portfolioRequest.current) return;
                 if (!Array.isArray(data.holdings)) throw new Error('Incomplete holdings response');
@@ -175,10 +178,14 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
                 setHoldings(h);
                 setHoldingsLoaded(true);
                 setPortfolioError(null);
+            } catch {
+                if (requestId === portfolioRequest.current) setPortfolioError('Unable to refresh holdings. Please retry.');
             }
-        } catch {
-            if (requestId === portfolioRequest.current) setPortfolioError('Unable to refresh holdings. Please retry.');
-        }
+        })().finally(() => {
+            if (portfolioInFlight.current === request) portfolioInFlight.current = null;
+        });
+        portfolioInFlight.current = request;
+        return request;
     }, []);
 
     const refreshOrders = useCallback(async () => {
@@ -313,12 +320,16 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     // Use Auth context to trigger a refresh when user logs in
     const authContext = useAuth();
     const user = authContext?.user;
+    const userId = user?.id;
 
     useEffect(() => {
+        // Ignore results from the previous account when the account changes.
+        portfolioRequest.current++;
+        portfolioInFlight.current = null;
         setHoldingsLoaded(false);
         setPortfolioError(null);
         setTransactionsLoaded(false);
-        if (user) {
+        if (userId) {
             refreshPortfolio();
             refreshTransactions();
             const resume = () => {
@@ -339,14 +350,13 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
                 window.removeEventListener('online', resume);
             };
         } else {
-            portfolioRequest.current++;
             setHoldings([]);
             setTransactions([]);
             setOrders([]);
-            // Public quotes may arrive before the saved account finishes loading.
-            // Retain them for the restored holdings.
+            // Public quotes can arrive before the saved account finishes loading.
+            // Keep them so the restored holdings can use the same prices.
         }
-    }, [refreshPortfolio, refreshTransactions, user]);
+    }, [refreshPortfolio, refreshTransactions, userId]);
 
     const refreshMarketStatus = useCallback(async () => {
         try {
