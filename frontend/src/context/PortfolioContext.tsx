@@ -295,7 +295,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
     useEffect(() => {
         const socket = getSocket();
         const update = (payload: Record<string, any>) => {
-            if (marketOpen === false) return;
+            // Closed markets still send the latest cached close on subscription.
             for (const [symbol, quote] of Object.entries(payload)) {
                 const key = normalizeSymbol(symbol);
                 if (quoteAdvanced(quote, latestQuoteAt.current[key] || 0)) {
@@ -308,7 +308,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         socket.on('market_update', update);
         socket.on('price_tick', tick);
         return () => { socket.off('market_update', update); socket.off('price_tick', tick); };
-    }, [marketOpen, applyQuotes]);
+    }, [applyQuotes]);
 
     // Use Auth context to trigger a refresh when user logs in
     const authContext = useAuth();
@@ -321,18 +321,30 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
         if (user) {
             refreshPortfolio();
             refreshTransactions();
+            const resume = () => {
+                if (document.visibilityState === 'visible') {
+                    void refreshPortfolio();
+                    void refreshTransactions();
+                }
+            };
+            document.addEventListener('visibilitychange', resume);
+            window.addEventListener('online', resume);
             const timer = setInterval(() => {
                 refreshPortfolio();
                 refreshTransactions();
             }, 30000);
-            return () => clearInterval(timer);
+            return () => {
+                clearInterval(timer);
+                document.removeEventListener('visibilitychange', resume);
+                window.removeEventListener('online', resume);
+            };
         } else {
             portfolioRequest.current++;
             setHoldings([]);
             setTransactions([]);
             setOrders([]);
-            setLivePrices({});
-            setLivePreviousClose({});
+            // Public quotes may arrive before the saved account finishes loading.
+            // Retain them for the restored holdings.
         }
     }, [refreshPortfolio, refreshTransactions, user]);
 
