@@ -150,7 +150,7 @@ export default function DashboardMarket() {
                     {lastUpdated && (
                         <div className="flex items-center gap-2 text-xs text-ink-faint">
                             <span className={`w-1.5 h-1.5 rounded-full ${marketStatus?.isOpen ? 'bg-up' : 'bg-ink-faint'}`} />
-                            <span>{marketStatus ? (marketStatus.isOpen ? 'Market open' : 'Market closed') : 'Market snapshot'} · Updated {lastUpdated.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST</span>
+                            <span>{marketStatus ? (marketStatus.isOpen ? 'Market open' : 'Market closed') : 'Market snapshot'} · Checked {lastUpdated.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} IST</span>
                         </div>
                     )}
                 </div>
@@ -169,8 +169,11 @@ export default function DashboardMarket() {
                                                 {isUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
                                                 {isUp ? '+' : ''}{fmt(q.change)} ({isUp ? '+' : ''}{q.dayChange.toFixed(2)}%)
                                             </div>
+                                            {(q.source === 'official-nse-close' || q.source?.startsWith('last-known:')) &&
+                                                <p className="mt-1 text-xs text-ink-faint">{q.source === 'official-nse-close' ? 'Last close' : 'Last known'}{q.asOf ? ` · ${q.asOf}` : ''}</p>}
                                         </>
                                     ) : (
+                                        lastUpdated ? <span className="text-xs text-ink-faint">Unavailable</span> :
                                         <div className="h-10 flex flex-col justify-center gap-1.5">
                                             <div className="w-20 h-4 shimmer rounded-md" />
                                             <div className="w-14 h-3 shimmer rounded" />
