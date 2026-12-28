@@ -8,6 +8,9 @@ let checking: Promise<string> | null = null;
 let started = false;
 const degradedUntil = new Map<string, number>();
 const rawFetch = (...args: Parameters<typeof fetch>) => globalThis.fetch(...args);
+let marketRetryAt = 0;
+let lastReachableAt = 0;
+let indicesRequest: Promise<Response> | null = null;
 
 export function getBackend() { return active; }
 export function onBackendChange(listener: Listener) {
@@ -60,6 +63,14 @@ export async function apiFetch(input: string | URL, init: RequestInit = {}): Pro
     startChecks();
     const method = (init.method || 'GET').toUpperCase();
     const path = url.slice(API_URL.length);
+    const marketRead = method === 'GET' && (path.startsWith('/api/indices') ||
+        path.startsWith('/api/market-status') || /^\/api\/stock\/[^/]+\/realtime(?:\?|$)/.test(path));
+    // Let the service's requested cooldown apply to background market refreshes.
+    if (marketRead && Date.now() < marketRetryAt) {
+        return new Response(JSON.stringify({ error: 'Market data is temporarily busy.' }), {
+            status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': String(Math.ceil((marketRetryAt - Date.now()) / 1000)) }
+        });
+    }
     const headers = new Headers(init.headers);
     const trade = method === 'POST' && path === '/api/trade';
     if (trade && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', crypto.randomUUID());
@@ -72,13 +83,37 @@ export async function apiFetch(input: string | URL, init: RequestInit = {}): Pro
         const abort = () => controller.abort(init.signal?.reason);
         if (init.signal?.aborted) abort();
         else init.signal?.addEventListener('abort', abort, { once: true });
-        const timer = setTimeout(() => controller.abort(), method === 'GET' ? 20000 : 30000);
-        try { return await rawFetch(base + path, { ...init, headers, signal: controller.signal }); }
+        // A free Render instance can take about a minute to start after idling.
+        const recentlyReachable = Date.now() - lastReachableAt < 120000;
+        const timer = setTimeout(() => controller.abort(), recentlyReachable ? (method === 'GET' ? 20000 : 30000) : 90000);
+        try {
+            const result = await rawFetch(base + path, { ...init, headers, signal: controller.signal });
+            if (result.ok) lastReachableAt = Date.now();
+            if (marketRead && result.status === 429) {
+                const retryAfter = result.headers.get('Retry-After');
+                const seconds = retryAfter ? Number(retryAfter) : NaN;
+                const date = retryAfter ? Date.parse(retryAfter) : NaN;
+                const delay = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000
+                    : Number.isFinite(date) ? Math.max(0, date - Date.now()) : 30000;
+                marketRetryAt = Math.max(marketRetryAt, Date.now() + Math.max(1000, delay));
+            }
+            return result;
+        }
         finally { clearTimeout(timer); init.signal?.removeEventListener('abort', abort); }
     };
     let response: Response | undefined;
     try {
-        response = await send(target);
+        // The banner and dashboard request the same public indices together.
+        // Share only requests without a caller-owned cancellation signal.
+        if (marketRead && path === '/api/indices' && !init.signal) {
+            if (!indicesRequest) {
+                indicesRequest = send(target).finally(() => { indicesRequest = null; });
+            }
+            response = (await indicesRequest).clone();
+        } else response = await send(target);
+        if (response.status === 429 && method !== 'GET' && method !== 'HEAD') {
+            throw new Error('PaperTradeX is receiving too many requests. Please wait a minute before trying again.');
+        }
         // Database readiness alone cannot detect a host-specific market-provider failure.
         if (recoverableRead && BACKUP_API_URL && BACKUP_API_URL !== API_URL) {
             const indices = path === '/api/indices';
@@ -105,11 +140,15 @@ export async function apiFetch(input: string | URL, init: RequestInit = {}): Pro
         if (await healthy(target)) return response;
     } catch (error) {
         if (init.signal?.aborted) throw error;
+        if (response?.status === 429) throw error;
+        if (marketRead) marketRetryAt = Math.max(marketRetryAt, Date.now() + 10000);
     }
     const next = await checkBackend(true);
     if (safeReplay && next !== target && !init.signal?.aborted) return send(next);
     if (response) return response;
     throw new Error(trade
         ? 'Order confirmation is unavailable. Check order history before placing another order.'
-        : 'Connection interrupted. Please check the result before trying again.');
+        : method === 'GET' || method === 'HEAD'
+            ? 'PaperTradeX is temporarily unavailable. Please try again in a moment.'
+            : 'Connection to PaperTradeX was interrupted. The request may have completed. Please check before trying again.');
 }

@@ -194,6 +194,7 @@ class MarketDataService {
         const updates = {};
 
         const now = Date.now();
+        // Published closes can arrive independently of a slow live feed.
         const closeRead = OfficialIndexSnapshot.latest().catch(() => ({}));
         void closeRead.then(closes => {
             for (const [key, quote] of Object.entries(closes)) {
