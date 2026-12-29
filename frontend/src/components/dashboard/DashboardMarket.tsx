@@ -135,8 +135,19 @@ export default function DashboardMarket() {
         };
 
         hydrateQuotes();
-        const refreshTimer = setInterval(hydrateQuotes, 8000);
-        return () => { s.off('market_update', onUpdate); s.off('price_tick', onPriceTick); clearInterval(refreshTimer); };
+        const refreshTimer = setInterval(() => {
+            if (document.visibilityState === 'visible') void hydrateQuotes();
+        }, 30000);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') void hydrateQuotes();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            s.off('market_update', onUpdate);
+            s.off('price_tick', onPriceTick);
+            clearInterval(refreshTimer);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, []);
 
     const fmt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });

@@ -49,8 +49,19 @@ export default function IndicesBanner() {
                 }).catch(() => {}).finally(() => setAttempted(true));
 
         fetchIndices();
-        const refreshTimer = setInterval(fetchIndices, 10000);
-        return () => { s.off('market_update', onUpdate); s.off('price_tick', onPriceTick); clearInterval(refreshTimer); };
+        const refreshTimer = setInterval(() => {
+            if (document.visibilityState === 'visible') void fetchIndices();
+        }, 30000);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') void fetchIndices();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            s.off('market_update', onUpdate);
+            s.off('price_tick', onPriceTick);
+            clearInterval(refreshTimer);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
     }, []);
 
     const fmt = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

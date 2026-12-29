@@ -63,6 +63,20 @@ test('non-idempotent writes are never replayed after a connection fails', async 
     assert.equal(api.getBackend(), backup);
     assert.equal(calls.filter(c => c.url.endsWith('/api/register')).length, 1);
 });
+test('login replays on a healthy backup host and reports an unreachable message when both fail', async () => {
+    let primaryDown = false;
+    const { api, calls } = setup(url => {
+        if (url.endsWith('/health')) { if (url.startsWith(primary) && primaryDown) throw Error('offline'); return ok({ status: 'ok' }); }
+        if (url.startsWith(primary)) { primaryDown = true; throw Error('cors-blocked 429'); }
+        return ok({ token: 't', user: { id: 1 } });
+    });
+    const res = await api.apiFetch(primary + '/api/login', { method: 'POST', body: '{}' });
+    assert.equal(res.status, 200);
+    assert.equal(calls.filter(c => c.url.endsWith('/api/login')).length, 2);
+
+    const bothDown = setup(() => { throw Error('offline'); });
+    await assert.rejects(bothDown.api.apiFetch(primary + '/api/login', { method: 'POST', body: '{}' }), /Unable to reach PaperTradeX/);
+});
 test('caller cancellations never replay a request', async () => {
     const controller = new AbortController();
     const { api, calls } = setup(() => { controller.abort(); throw Error('cancelled'); });

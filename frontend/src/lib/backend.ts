@@ -51,8 +51,10 @@ function startChecks() {
     if (started || typeof window === 'undefined' || !BACKUP_API_URL) return;
     started = true;
     void checkBackend();
-    // Warm the standby while the app is open. A sleeping free instance can still take time to wake.
-    window.setInterval(() => { void checkBackend(true); }, 15000);
+    // Warm the standby while the app is visible. A sleeping free instance can still take time to wake.
+    window.setInterval(() => {
+        if (document.visibilityState === 'visible') void checkBackend(true);
+    }, 60000);
     window.addEventListener('online', () => { void checkBackend(true); });
     window.addEventListener('focus', () => { void checkBackend(true); });
 }
@@ -73,8 +75,9 @@ export async function apiFetch(input: string | URL, init: RequestInit = {}): Pro
     }
     const headers = new Headers(init.headers);
     const trade = method === 'POST' && path === '/api/trade';
+    const authSignIn = method === 'POST' && (path === '/api/login' || path === '/api/auth/google');
     if (trade && !headers.has('Idempotency-Key')) headers.set('Idempotency-Key', crypto.randomUUID());
-    const safeReplay = method === 'GET' || method === 'HEAD' || trade;
+    const safeReplay = method === 'GET' || method === 'HEAD' || trade || authSignIn;
     const recoverableRead = method === 'GET';
     if (method !== 'GET' && method !== 'HEAD') await checkBackend();
     const target = active;
@@ -141,14 +144,16 @@ export async function apiFetch(input: string | URL, init: RequestInit = {}): Pro
     } catch (error) {
         if (init.signal?.aborted) throw error;
         if (response?.status === 429) throw error;
-        if (marketRead) marketRetryAt = Math.max(marketRetryAt, Date.now() + 10000);
+        if (marketRead) marketRetryAt = Math.max(marketRetryAt, Date.now() + 30000);
     }
     const next = await checkBackend(true);
     if (safeReplay && next !== target && !init.signal?.aborted) return send(next);
     if (response) return response;
     throw new Error(trade
         ? 'Order confirmation is unavailable. Check order history before placing another order.'
-        : method === 'GET' || method === 'HEAD'
-            ? 'PaperTradeX is temporarily unavailable. Please try again in a moment.'
-            : 'Connection to PaperTradeX was interrupted. The request may have completed. Please check before trying again.');
+        : authSignIn
+            ? 'Unable to reach PaperTradeX right now. Please try again in a minute.'
+            : method === 'GET' || method === 'HEAD'
+                ? 'PaperTradeX is temporarily unavailable. Please try again in a moment.'
+                : 'Connection to PaperTradeX was interrupted. The request may have completed. Please check before trying again.');
 }

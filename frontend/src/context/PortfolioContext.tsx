@@ -341,6 +341,7 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
             document.addEventListener('visibilitychange', resume);
             window.addEventListener('online', resume);
             const timer = setInterval(() => {
+                if (document.visibilityState !== 'visible') return;
                 refreshPortfolio();
                 refreshTransactions();
             }, 30000);
@@ -372,10 +373,17 @@ export function PortfolioProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         refreshMarketStatus();
-        const marketTimer = setInterval(refreshMarketStatus, 30000);
+        const marketTimer = setInterval(() => {
+            if (document.visibilityState === 'visible') void refreshMarketStatus();
+        }, 60000);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') void refreshMarketStatus();
+        };
+        document.addEventListener('visibilitychange', onVisible);
 
         return () => {
             clearInterval(marketTimer);
+            document.removeEventListener('visibilitychange', onVisible);
         };
     }, [refreshMarketStatus]);
 
